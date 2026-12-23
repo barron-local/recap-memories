@@ -27,6 +27,11 @@ import { autoCuratePhotos, scanPhotoFiles } from './utils/photoScanner';
 import { renderRecapFrame, type LoadedFrame } from './utils/recapRenderer';
 import { exportRecapVideo } from './utils/videoExporter';
 import { analyzeAudioTrack, getBeatSyncedSlideState } from './utils/audioAnalyzer';
+import {
+  clearProjectFromDB,
+  loadProjectFromDB,
+  saveProjectToDB,
+} from './utils/projectStorage';
 
 type ActiveTab = 'studio' | 'library';
 
@@ -70,6 +75,10 @@ export function App() {
   const [exportPct, setExportPct] = useState(0);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
   const [editingMonth, setEditingMonth] = useState<number | null>(null);
+  const [showAllOtherInModal, setShowAllOtherInModal] = useState(false);
+  const [musicFile, setMusicFile] = useState<File | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const hasLoadedProjectRef = useRef(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,6 +127,48 @@ export function App() {
     () => TEMPLATES.find((t) => t.id === activeTemplateId),
     [activeTemplateId]
   );
+
+  // Load saved project from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    async function restore() {
+      try {
+        const saved = await loadProjectFromDB();
+        if (cancelled) return;
+        if (saved) {
+          setConfig(saved.config);
+          setPhotos(saved.photos);
+          if (saved.musicFile) {
+            setMusicFile(saved.musicFile);
+            analyzeAudioTrack(saved.musicFile)
+              .then((analysis) => {
+                if (!cancelled) setAudioAnalysis(analysis);
+              })
+              .catch(() => {});
+          }
+          setSaveStatus('saved');
+        }
+      } finally {
+        hasLoadedProjectRef.current = true;
+      }
+    }
+    restore();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-save project to IndexedDB whenever config, photos, or musicFile changes
+  useEffect(() => {
+    if (!hasLoadedProjectRef.current) return;
+    setSaveStatus('saving');
+    const timer = setTimeout(() => {
+      saveProjectToDB(config, photos, musicFile)
+        .then(() => setSaveStatus('saved'))
+        .catch(() => setSaveStatus('idle'));
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [config, photos, musicFile]);
 
   // Preload HTMLImageElements for selected photos
   useEffect(() => {
@@ -205,6 +256,7 @@ export function App() {
     setAnalyzingAudio(true);
     if (config.musicUrl) URL.revokeObjectURL(config.musicUrl);
     const url = URL.createObjectURL(file);
+    setMusicFile(file);
     try {
       const analysis = await analyzeAudioTrack(file);
       setAudioAnalysis(analysis);
@@ -230,12 +282,27 @@ export function App() {
 
   const handleRemoveMusic = () => {
     if (config.musicUrl) URL.revokeObjectURL(config.musicUrl);
+    setMusicFile(null);
     setAudioAnalysis(null);
     setConfig((c) => ({
       ...c,
       musicUrl: undefined,
       musicName: undefined,
     }));
+  };
+
+  const handleResetProject = async () => {
+    setIsPlaying(false);
+    await clearProjectFromDB().catch(() => {});
+    setPhotos([]);
+    setAudioAnalysis(null);
+    setMusicFile(null);
+    setConfig((c) => ({
+      ...c,
+      musicUrl: undefined,
+      musicName: undefined,
+    }));
+    setSaveStatus('idle');
   };
 
   const handleFilesSelected = async (fileList: FileList | null) => {
@@ -427,6 +494,38 @@ export function App() {
             <span>Selected</span>
             <strong>{selectedPhotos.length} photos</strong>
           </div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginTop: 4,
+            }}
+          >
+            <span style={{ color: saveStatus === 'saved' ? '#15803d' : '#787774' }}>
+              {saveStatus === 'saving'
+                ? 'Saving...'
+                : saveStatus === 'saved'
+                ? '✓ Project Saved'
+                : 'Not saved yet'}
+            </span>
+            {photos.length > 0 && (
+              <button
+                onClick={handleResetProject}
+                style={{
+                  fontSize: 11,
+                  padding: '2px 7px',
+                  borderRadius: 4,
+                  border: '1px solid #d3d3d0',
+                  background: '#fff',
+                  color: '#787774',
+                  cursor: 'pointer',
+                }}
+              >
+                New Project
+              </button>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -596,12 +695,12 @@ export function App() {
                         onClick={() => toggleTemplate(tpl.id)}
                         style={{
                           textAlign: 'left',
-                          padding: 14,
+                          padding: '10px 12px',
                           borderRadius: 8,
                           border: isNowPlaying
                             ? '2px solid #16a34a'
                             : active
-                            ? '2px solid #2383e2'
+                            ? '1.5px solid #2383e2'
                             : '1px solid #e9e9e7',
                           background: isNowPlaying
                             ? '#f0fdf4'
@@ -616,24 +715,28 @@ export function App() {
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
-                            marginBottom: 6,
-                            gap: 8,
+                            gap: 6,
                           }}
                         >
                           <span
                             style={{
                               fontWeight: 600,
-                              fontSize: 14,
+                              fontSize: 13,
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: 8,
+                              gap: 7,
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
                             }}
                           >
                             <span
                               style={{
-                                width: 16,
-                                height: 16,
+                                width: 15,
+                                height: 15,
                                 borderRadius: 4,
+                                flexShrink: 0,
                                 border: active ? 'none' : '1.5px solid #c4c4c0',
                                 background: active ? '#2383e2' : 'transparent',
                                 color: '#fff',
@@ -642,25 +745,23 @@ export function App() {
                                 justifyContent: 'center',
                               }}
                             >
-                              {active && <Check size={12} />}
+                              {active && <Check size={11} />}
                             </span>
                             {tpl.name}
                           </span>
                           <span
                             style={{
-                              fontSize: 11,
-                              padding: '2px 7px',
+                              fontSize: 10,
+                              padding: '2px 6px',
                               borderRadius: 99,
+                              flexShrink: 0,
                               background: isNowPlaying ? '#dcfce7' : '#efefed',
-                              color: isNowPlaying ? '#15803d' : '#37352f',
-                              fontWeight: isNowPlaying ? 600 : 400,
+                              color: isNowPlaying ? '#15803d' : '#787774',
+                              fontWeight: isNowPlaying ? 600 : 500,
                             }}
                           >
                             {isNowPlaying ? '● Playing' : tpl.badge}
                           </span>
-                        </div>
-                        <div style={{ fontSize: 12, color: '#787774', lineHeight: 1.4 }}>
-                          {tpl.description}
                         </div>
                       </button>
                     );
@@ -1011,7 +1112,10 @@ export function App() {
                       return (
                         <button
                           key={mName}
-                          onClick={() => setEditingMonth(mIdx)}
+                          onClick={() => {
+                            setShowAllOtherInModal(false);
+                            setEditingMonth(mIdx);
+                          }}
                           style={{
                             padding: 0,
                             borderRadius: 8,
@@ -1359,33 +1463,61 @@ export function App() {
 
             <div style={{ padding: 18, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
               {(() => {
-                const sameMonth = photos.filter(
+                const sameMonthAll = photos.filter(
                   (p) => p.month === editingMonth && !p.isBankSlip
                 );
+                const selectedInMonth = sameMonthAll.filter((p) => p.selected);
+                const unselectedInMonth = sameMonthAll.filter((p) => !p.selected);
                 const otherPhotos = photos.filter(
                   (p) => p.month !== editingMonth && !p.isBankSlip
                 );
                 return (
                   <>
+                    {/* Summary Bar */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: '#f7f7f5',
+                        border: '1px solid #e9e9e7',
+                        fontSize: 12,
+                        color: '#37352f',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span>
+                        <strong>{MONTH_NAMES[editingMonth]}</strong>: {sameMonthAll.length} total ·{' '}
+                        <strong style={{ color: '#2383e2' }}>{selectedInMonth.length} selected</strong> ·{' '}
+                        {unselectedInMonth.length} remaining
+                      </span>
+                      <span style={{ color: '#787774' }}>
+                        All year selected: <strong>{selectedPhotos.length}</strong> photos
+                      </span>
+                    </div>
+
+                    {/* Selected in this month (Click to uncheck/remove) */}
                     <div>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: '#37352f', marginBottom: 8 }}>
-                        Photos from {MONTH_NAMES[editingMonth]} ({sameMonth.length})
+                      <div style={{ fontSize: 12, fontWeight: 600, color: '#2383e2', marginBottom: 8 }}>
+                        Selected in {MONTH_NAMES[editingMonth]} ({selectedInMonth.length}) — Click to remove
                       </div>
-                      {sameMonth.length === 0 ? (
-                        <div style={{ fontSize: 12, color: '#787774', padding: '12px 0' }}>
-                          No photos found in {MONTH_NAMES[editingMonth]} — you can pick any photo below.
+                      {selectedInMonth.length === 0 ? (
+                        <div style={{ fontSize: 12, color: '#787774', padding: '8px 0' }}>
+                          No photos selected for {MONTH_NAMES[editingMonth]} yet. Pick from below!
                         </div>
                       ) : (
                         <div className="library-grid">
-                          {sameMonth.map((p) => (
+                          {selectedInMonth.map((p) => (
                             <button
                               key={p.id}
-                              onClick={() => selectPhotoForMonth(editingMonth, p.id)}
+                              onClick={() => togglePhotoSelection(p.id)}
                               style={{
                                 padding: 0,
                                 borderRadius: 8,
                                 overflow: 'hidden',
-                                border: p.selected ? '2.5px solid #2383e2' : '1px solid #e9e9e7',
+                                border: '2.5px solid #2383e2',
                                 cursor: 'pointer',
                                 position: 'relative',
                                 background: '#f7f7f5',
@@ -1394,41 +1526,50 @@ export function App() {
                               <img
                                 src={p.url}
                                 alt={p.name}
+                                loading="lazy"
+                                decoding="async"
                                 style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
                               />
-                              {p.selected && (
-                                <span
-                                  style={{
-                                    position: 'absolute',
-                                    top: 6,
-                                    right: 6,
-                                    padding: '2px 6px',
-                                    borderRadius: 99,
-                                    background: '#2383e2',
-                                    color: '#fff',
-                                    fontSize: 10,
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  Active
-                                </span>
-                              )}
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  top: 6,
+                                  right: 6,
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: '50%',
+                                  background: '#2383e2',
+                                  color: '#fff',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Check size={13} />
+                              </span>
                             </button>
                           ))}
                         </div>
                       )}
                     </div>
 
-                    {otherPhotos.length > 0 && (
-                      <div>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#787774', marginBottom: 8 }}>
-                          Other Photos ({otherPhotos.length})
+                    {/* Unselected in this month (Click to add) */}
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: '#37352f', marginBottom: 8 }}>
+                        Available in {MONTH_NAMES[editingMonth]} ({unselectedInMonth.length}) — Click to add
+                      </div>
+                      {unselectedInMonth.length === 0 ? (
+                        <div style={{ fontSize: 12, color: '#787774', padding: '8px 0' }}>
+                          {sameMonthAll.length === 0
+                            ? `No photos found in ${MONTH_NAMES[editingMonth]} — you can pick from other months below.`
+                            : `All photos in ${MONTH_NAMES[editingMonth]} are already selected.`}
                         </div>
+                      ) : (
                         <div className="library-grid">
-                          {otherPhotos.map((p) => (
+                          {unselectedInMonth.map((p) => (
                             <button
                               key={p.id}
-                              onClick={() => selectPhotoForMonth(editingMonth, p.id)}
+                              onClick={() => togglePhotoSelection(p.id)}
                               style={{
                                 padding: 0,
                                 borderRadius: 8,
@@ -1442,14 +1583,66 @@ export function App() {
                               <img
                                 src={p.url}
                                 alt={p.name}
+                                loading="lazy"
+                                decoding="async"
                                 style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
                               />
-                              <div style={{ padding: '4px 6px', fontSize: 10, color: '#787774', background: '#fff' }}>
-                                {MONTH_NAMES[p.month].slice(0, 3)} {p.year}
-                              </div>
                             </button>
                           ))}
                         </div>
+                      )}
+                    </div>
+
+                    {otherPhotos.length > 0 && (
+                      <div>
+                        <button
+                          onClick={() => setShowAllOtherInModal((v) => !v)}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#37352f',
+                            background: '#f7f7f5',
+                            border: '1px solid #e9e9e7',
+                            borderRadius: 6,
+                            padding: '6px 12px',
+                            cursor: 'pointer',
+                            marginBottom: showAllOtherInModal ? 10 : 0,
+                          }}
+                        >
+                          {showAllOtherInModal
+                            ? `Hide Other Photos (${otherPhotos.length})`
+                            : `Show Other Months' Photos (${otherPhotos.length})`}
+                        </button>
+                        {showAllOtherInModal && (
+                          <div className="library-grid">
+                            {otherPhotos.slice(0, 60).map((p) => (
+                              <button
+                                key={p.id}
+                                onClick={() => selectPhotoForMonth(editingMonth, p.id)}
+                                style={{
+                                  padding: 0,
+                                  borderRadius: 8,
+                                  overflow: 'hidden',
+                                  border: '1px solid #e9e9e7',
+                                  cursor: 'pointer',
+                                  position: 'relative',
+                                  background: '#f7f7f5',
+                                }}
+                              >
+                                <img
+                                  src={p.url}
+                                  alt={p.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
+                                />
+                                <div style={{ padding: '4px 6px', fontSize: 10, color: '#787774', background: '#fff' }}>
+                                  {MONTH_NAMES[p.month].slice(0, 3)} {p.year}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </>
