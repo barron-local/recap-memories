@@ -37,6 +37,76 @@ import {
   type ProjectSummary,
 } from './utils/projectStorage';
 
+const thumbCache = new Map<string, string>();
+
+function ThumbnailImg({
+  photo,
+  height = 120,
+}: {
+  photo: PhotoItem;
+  height?: number;
+}) {
+  const [src, setSrc] = useState<string>(() => thumbCache.get(photo.id) || '');
+
+  useEffect(() => {
+    if (src) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        if (typeof createImageBitmap === 'function') {
+          const bmp = await createImageBitmap(photo.file, {
+            resizeWidth: 240,
+            resizeQuality: 'low',
+          });
+          if (cancelled) {
+            bmp.close();
+            return;
+          }
+          const c = document.createElement('canvas');
+          c.width = bmp.width;
+          c.height = bmp.height;
+          const ctx = c.getContext('2d');
+          ctx?.drawImage(bmp, 0, 0);
+          bmp.close();
+          c.toBlob(
+            (blob) => {
+              if (!blob || cancelled) return;
+              const tUrl = URL.createObjectURL(blob);
+              thumbCache.set(photo.id, tUrl);
+              setSrc(tUrl);
+            },
+            'image/jpeg',
+            0.72
+          );
+          return;
+        }
+      } catch {
+        // Fallback to full URL
+      }
+      if (!cancelled) setSrc(photo.url);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [photo.id, photo.file, photo.url, src]);
+
+  return (
+    <img
+      src={src || undefined}
+      alt={photo.name}
+      loading="lazy"
+      decoding="async"
+      style={{
+        width: '100%',
+        height,
+        objectFit: 'cover',
+        display: 'block',
+        background: '#efefed',
+      }}
+    />
+  );
+}
+
 type ActiveTab = 'studio' | 'library';
 
 const DEFAULT_CONFIG: RecapConfig = {
@@ -1546,16 +1616,7 @@ export function App() {
                       background: '#f7f7f5',
                     }}
                   >
-                    <img
-                      src={p.url}
-                      alt={p.name}
-                      style={{
-                        width: '100%',
-                        height: 150,
-                        objectFit: 'cover',
-                        display: 'block',
-                      }}
-                    />
+                    <ThumbnailImg photo={p} height={150} />
                     {p.isBankSlip && (
                       <div
                         style={{
@@ -1755,13 +1816,7 @@ export function App() {
                                 background: '#f7f7f5',
                               }}
                             >
-                              <img
-                                src={p.url}
-                                alt={p.name}
-                                loading="lazy"
-                                decoding="async"
-                                style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
-                              />
+                              <ThumbnailImg photo={p} height={120} />
                               {p.selected && (
                                 <span
                                   style={{
@@ -1823,13 +1878,7 @@ export function App() {
                                   background: '#f7f7f5',
                                 }}
                               >
-                                <img
-                                  src={p.url}
-                                  alt={p.name}
-                                  loading="lazy"
-                                  decoding="async"
-                                  style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
-                                />
+                                <ThumbnailImg photo={p} height={120} />
                                 <div style={{ padding: '4px 6px', fontSize: 10, color: '#787774', background: '#fff' }}>
                                   {MONTH_NAMES[p.month].slice(0, 3)} {p.year}
                                 </div>
