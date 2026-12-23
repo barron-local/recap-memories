@@ -886,6 +886,23 @@ export function App() {
                   : '✓ Project Saved'
                 : 'Not saved yet'}
             </span>
+            {isTursoConfigured() && currentProjectId && (
+              <button
+                onClick={() => handleOpenProject(currentProjectId)}
+                title="Pull latest changes from Turso Cloud"
+                style={{
+                  fontSize: 11,
+                  padding: '2px 7px',
+                  borderRadius: 4,
+                  border: '1px solid #d3d3d0',
+                  background: '#fff',
+                  color: '#37352f',
+                  cursor: 'pointer',
+                }}
+              >
+                ↻ Sync
+              </button>
+            )}
           </div>
         </div>
       </aside>
