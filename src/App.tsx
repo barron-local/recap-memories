@@ -36,6 +36,13 @@ import {
   saveProjectByIdToDB,
   type ProjectSummary,
 } from './utils/projectStorage';
+import {
+  deleteProjectFromTurso,
+  isTursoConfigured,
+  listProjectsFromTurso,
+  loadProjectFromTurso,
+  saveProjectToTurso,
+} from './utils/tursoStorage';
 
 const thumbCache = new Map<string, string>();
 
@@ -207,25 +214,44 @@ export function App() {
     [activeTemplateId]
   );
 
-  // Load project list on mount
+  // Load project list on mount (Turso Cloud first, IndexedDB fallback)
   useEffect(() => {
-    listProjectsFromDB()
-      .then(setProjects)
-      .catch(() => {});
+    const loadList = async () => {
+      if (isTursoConfigured()) {
+        try {
+          const cloud = await listProjectsFromTurso();
+          setProjects(cloud);
+          return;
+        } catch {
+          // Fallback to local IndexedDB
+        }
+      }
+      const local = await listProjectsFromDB().catch(() => []);
+      setProjects(local);
+    };
+    loadList();
   }, []);
 
-  // Auto-save active project to IndexedDB whenever config, photos, or musicFile changes
+  // Auto-save active project to IndexedDB + Turso Cloud
   useEffect(() => {
     if (!currentProjectId || !hasLoadedProjectRef.current) return;
     setSaveStatus('saving');
-    const timer = setTimeout(() => {
-      saveProjectByIdToDB(currentProjectId, config, photos, musicFile)
-        .then(() => {
-          setSaveStatus('saved');
-          return listProjectsFromDB().then(setProjects);
-        })
-        .catch(() => setSaveStatus('idle'));
-    }, 600);
+    const timer = setTimeout(async () => {
+      try {
+        await saveProjectByIdToDB(currentProjectId, config, photos, musicFile);
+        if (isTursoConfigured()) {
+          await saveProjectToTurso(currentProjectId, config, photos);
+          const cloud = await listProjectsFromTurso();
+          setProjects(cloud);
+        } else {
+          const local = await listProjectsFromDB();
+          setProjects(local);
+        }
+        setSaveStatus('saved');
+      } catch {
+        setSaveStatus('idle');
+      }
+    }, 800);
     return () => clearTimeout(timer);
   }, [currentProjectId, config, photos, musicFile]);
 
@@ -253,7 +279,19 @@ export function App() {
   const handleOpenProject = async (id: string) => {
     hasLoadedProjectRef.current = false;
     setIsPlaying(false);
-    const loaded = await loadProjectByIdFromDB(id);
+    let loaded: {
+      id: string;
+      config: RecapConfig;
+      photos: PhotoItem[];
+      musicFile?: File;
+    } | null = null;
+
+    if (isTursoConfigured()) {
+      loaded = await loadProjectFromTurso(id).catch(() => null);
+    }
+    if (!loaded) {
+      loaded = await loadProjectByIdFromDB(id);
+    }
     if (!loaded) return;
     setConfig(loaded.config);
     setPhotos(loaded.photos);
@@ -274,6 +312,9 @@ export function App() {
   const handleDeleteProject = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     await deleteProjectFromDB(id).catch(() => {});
+    if (isTursoConfigured()) {
+      await deleteProjectFromTurso(id).catch(() => {});
+    }
     setProjects((prev) => prev.filter((p) => p.id !== id));
     if (currentProjectId === id) {
       setCurrentProjectId(null);
@@ -822,9 +863,11 @@ export function App() {
           >
             <span style={{ color: saveStatus === 'saved' ? '#15803d' : '#787774' }}>
               {saveStatus === 'saving'
-                ? 'Saving...'
+                ? 'Syncing...'
                 : saveStatus === 'saved'
-                ? '✓ Project Saved'
+                ? isTursoConfigured()
+                  ? '☁️ Turso Synced'
+                  : '✓ Project Saved'
                 : 'Not saved yet'}
             </span>
           </div>
