@@ -93,6 +93,7 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const imgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const selectedPhotos = useMemo(
     () => photos.filter((p) => p.selected),
@@ -212,29 +213,33 @@ export function App() {
     }
   };
 
-  // Preload HTMLImageElements for selected photos
+  // Preload HTMLImageElements for selected photos (cached to avoid re-decoding on toggle)
   useEffect(() => {
     let cancelled = false;
     async function loadImages() {
       const frames: LoadedFrame[] = [];
       for (const photo of selectedPhotos) {
-        const img = new Image();
-        img.src = photo.url;
-        await new Promise<void>((res) => {
-          img.onload = () => res();
-          img.onerror = () => res();
-        });
-        if (cancelled) return;
+        let img = imgCacheRef.current.get(photo.url);
+        if (!img) {
+          img = new Image();
+          img.src = photo.url;
+          await new Promise<void>((res) => {
+            img!.onload = () => res();
+            img!.onerror = () => res();
+          });
+          if (cancelled) return;
+          imgCacheRef.current.set(photo.url, img);
+        }
         frames.push({ photo, img });
       }
       setLoadedFrames(frames);
-      setCurrentTime(0);
+      setCurrentTime((prev) => (prev >= Math.max(frames.length * config.secondsPerPhoto, 1) ? 0 : prev));
     }
     loadImages();
     return () => {
       cancelled = true;
     };
-  }, [selectedPhotos]);
+  }, [selectedPhotos, config.secondsPerPhoto]);
 
   // Animation loop for preview
   useEffect(() => {
@@ -1725,75 +1730,18 @@ export function App() {
                       </span>
                     </div>
 
-                    {/* Selected in this month (Click to uncheck/remove) */}
-                    <div>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: '#2383e2', marginBottom: 8 }}>
-                        Selected in {MONTH_NAMES[editingMonth]} ({selectedInMonth.length}) — Click to remove
-                      </div>
-                      {selectedInMonth.length === 0 ? (
-                        <div style={{ fontSize: 12, color: '#787774', padding: '8px 0' }}>
-                          No photos selected for {MONTH_NAMES[editingMonth]} yet. Pick from below!
-                        </div>
-                      ) : (
-                        <div className="library-grid">
-                          {selectedInMonth.map((p) => (
-                            <button
-                              key={p.id}
-                              onClick={() => togglePhotoSelection(p.id)}
-                              style={{
-                                padding: 0,
-                                borderRadius: 8,
-                                overflow: 'hidden',
-                                border: '2.5px solid #2383e2',
-                                cursor: 'pointer',
-                                position: 'relative',
-                                background: '#f7f7f5',
-                              }}
-                            >
-                              <img
-                                src={p.url}
-                                alt={p.name}
-                                loading="lazy"
-                                decoding="async"
-                                style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
-                              />
-                              <span
-                                style={{
-                                  position: 'absolute',
-                                  top: 6,
-                                  right: 6,
-                                  width: 22,
-                                  height: 22,
-                                  borderRadius: '50%',
-                                  background: '#2383e2',
-                                  color: '#fff',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                }}
-                              >
-                                <Check size={13} />
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Unselected in this month (Click to add) */}
+                    {/* Stable single grid so clicking never unmounts/re-decodes <img> */}
                     <div>
                       <div style={{ fontSize: 12, fontWeight: 600, color: '#37352f', marginBottom: 8 }}>
-                        Available in {MONTH_NAMES[editingMonth]} ({unselectedInMonth.length}) — Click to add
+                        Photos in {MONTH_NAMES[editingMonth]} ({sameMonthAll.length}) — Click to select / unselect
                       </div>
-                      {unselectedInMonth.length === 0 ? (
+                      {sameMonthAll.length === 0 ? (
                         <div style={{ fontSize: 12, color: '#787774', padding: '8px 0' }}>
-                          {sameMonthAll.length === 0
-                            ? `No photos found in ${MONTH_NAMES[editingMonth]} — you can pick from other months below.`
-                            : `All photos in ${MONTH_NAMES[editingMonth]} are already selected.`}
+                          No photos found in {MONTH_NAMES[editingMonth]} — you can pick from other months below.
                         </div>
                       ) : (
                         <div className="library-grid">
-                          {unselectedInMonth.map((p) => (
+                          {sameMonthAll.map((p) => (
                             <button
                               key={p.id}
                               onClick={() => togglePhotoSelection(p.id)}
@@ -1801,7 +1749,7 @@ export function App() {
                                 padding: 0,
                                 borderRadius: 8,
                                 overflow: 'hidden',
-                                border: '1px solid #e9e9e7',
+                                border: p.selected ? '2.5px solid #2383e2' : '1px solid #e9e9e7',
                                 cursor: 'pointer',
                                 position: 'relative',
                                 background: '#f7f7f5',
@@ -1814,6 +1762,25 @@ export function App() {
                                 decoding="async"
                                 style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
                               />
+                              {p.selected && (
+                                <span
+                                  style={{
+                                    position: 'absolute',
+                                    top: 6,
+                                    right: 6,
+                                    width: 22,
+                                    height: 22,
+                                    borderRadius: '50%',
+                                    background: '#2383e2',
+                                    color: '#fff',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                  }}
+                                >
+                                  <Check size={13} />
+                                </span>
+                              )}
                             </button>
                           ))}
                         </div>
