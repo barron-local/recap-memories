@@ -1,0 +1,206 @@
+:root {
+  --notion-bg: #ffffff;
+  --notion-sidebar: #f7f7f5;
+  --notion-border: #e9e9e7;
+  --notion-text: #37352f;
+  --notion-muted: #787774;
+  --notion-hover: #efefed;
+  --notion-accent: #2383e2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--notion-bg);
+  color: var(--notion-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+  background: #ffffff;
+}
+
+.sidebar {
+  width: 260px;
+  background: var(--notion-sidebar);
+  border-right: 1px solid var(--notion-border);
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-meta {
+  margin-top: 18px;
+  padding: 12px 10px;
+  border-top: 1px solid var(--notion-border);
+  font-size: 12px;
+  color: var(--notion-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.main-content {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 36px 48px;
+  max-width: 1240px;
+  margin: 0 auto;
+}
+
+.page-title-input {
+  font-size: 34px;
+  font-weight: 700;
+  border: none;
+  outline: none;
+  width: 100%;
+  color: var(--notion-text);
+  background: transparent;
+  padding: 0;
+}
+
+.callout-bar {
+  background: var(--notion-sidebar);
+  border: 1px solid var(--notion-border);
+  border-radius: 8px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 32px;
+  align-items: start;
+}
+
+.preview-panel {
+  border: 1px solid var(--notion-border);
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--notion-sidebar);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  position: sticky;
+  top: 20px;
+}
+
+.templates-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+/* Tablet */
+@media (max-width: 1024px) {
+  .main-content {
+    padding: 24px 24px;
+  }
+
+  .studio-grid {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .preview-panel {
+    order: -1;
+    position: static;
+  }
+}
+
+/* Mobile & Small Tablet */
+@media (max-width: 768px) {
+  .app-shell {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--notion-border);
+    padding: 12px 16px;
+    gap: 10px;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .sidebar-meta {
+    margin-top: 4px;
+    padding: 8px 4px 2px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .main-content {
+    padding: 18px 16px 36px;
+  }
+
+  .page-title-input {
+    font-size: 26px;
+  }
+
+  .callout-bar {
+    padding: 12px 14px;
+  }
+
+  .callout-actions {
+    width: 100%;
+  }
+
+  .callout-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+/* Small Phones */
+@media (max-width: 560px) {
+  .templates-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .library-grid {
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    gap: 8px;
+  }
+}
