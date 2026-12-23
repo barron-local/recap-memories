@@ -1,9 +1,8 @@
 import type { PhotoItem, RecapConfig } from '../types/recap';
 
 const DB_NAME = 'recap-memories-db';
-const DB_VERSION = 1;
-const STORE_NAME = 'project';
-const PROJECT_KEY = 'current-project';
+const DB_VERSION = 2;
+const STORE_NAME = 'projects';
 
 interface StoredPhoto {
   id: string;
@@ -21,9 +20,20 @@ interface StoredPhoto {
 }
 
 export interface StoredProject {
+  id: string;
   config: Omit<RecapConfig, 'musicUrl'>;
   photos: StoredPhoto[];
   musicFile?: File;
+  savedAt: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  subtitle: string;
+  year: number;
+  photoCount: number;
+  selectedCount: number;
   savedAt: number;
 }
 
@@ -33,7 +43,7 @@ function openDB(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -41,7 +51,30 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveProjectToDB(
+export async function listProjectsFromDB(): Promise<ProjectSummary[]> {
+  const db = await openDB();
+  const all = await new Promise<StoredProject[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => resolve((req.result as StoredProject[]) || []);
+    req.onerror = () => reject(req.error);
+  });
+
+  return all
+    .map((p) => ({
+      id: p.id,
+      title: p.config.title || 'Untitled Recap',
+      subtitle: p.config.subtitle || '',
+      year: p.config.year,
+      photoCount: p.photos.length,
+      selectedCount: p.photos.filter((ph) => ph.selected).length,
+      savedAt: p.savedAt,
+    }))
+    .sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export async function saveProjectByIdToDB(
+  id: string,
   config: RecapConfig,
   photos: PhotoItem[],
   musicFile?: File | null
@@ -51,6 +84,7 @@ export async function saveProjectToDB(
   void _unused;
 
   const payload: StoredProject = {
+    id,
     config: cleanConfig,
     photos: photos.map((p) => ({
       id: p.id,
@@ -72,13 +106,14 @@ export async function saveProjectToDB(
 
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(payload, PROJECT_KEY);
+    tx.objectStore(STORE_NAME).put(payload);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
 }
 
-export async function loadProjectFromDB(): Promise<{
+export async function loadProjectByIdFromDB(id: string): Promise<{
+  id: string;
   config: RecapConfig;
   photos: PhotoItem[];
   musicFile?: File;
@@ -86,7 +121,7 @@ export async function loadProjectFromDB(): Promise<{
   const db = await openDB();
   const stored = await new Promise<StoredProject | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(PROJECT_KEY);
+    const req = tx.objectStore(STORE_NAME).get(id);
     req.onsuccess = () => resolve(req.result as StoredProject | undefined);
     req.onerror = () => reject(req.error);
   });
@@ -114,6 +149,7 @@ export async function loadProjectFromDB(): Promise<{
     : undefined;
 
   return {
+    id: stored.id,
     config: {
       ...stored.config,
       musicUrl,
@@ -123,11 +159,11 @@ export async function loadProjectFromDB(): Promise<{
   };
 }
 
-export async function clearProjectFromDB(): Promise<void> {
+export async function deleteProjectFromDB(id: string): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(PROJECT_KEY);
+    tx.objectStore(STORE_NAME).delete(id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

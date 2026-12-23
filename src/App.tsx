@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   Calendar,
   Check,
@@ -10,6 +11,7 @@ import {
   Music,
   Pause,
   Play,
+  Plus,
   Sliders,
   Sparkles,
   Trash2,
@@ -28,43 +30,49 @@ import { renderRecapFrame, type LoadedFrame } from './utils/recapRenderer';
 import { exportRecapVideo } from './utils/videoExporter';
 import { analyzeAudioTrack, getBeatSyncedSlideState } from './utils/audioAnalyzer';
 import {
-  clearProjectFromDB,
-  loadProjectFromDB,
-  saveProjectToDB,
+  deleteProjectFromDB,
+  listProjectsFromDB,
+  loadProjectByIdFromDB,
+  saveProjectByIdToDB,
+  type ProjectSummary,
 } from './utils/projectStorage';
 
 type ActiveTab = 'studio' | 'library';
 
+const DEFAULT_CONFIG: RecapConfig = {
+  year: new Date().getFullYear(),
+  title: 'My 2026 Recap',
+  subtitle: 'A Year to Remember',
+  enabledTemplates: [
+    'cinematic-recap',
+    'polaroid-grid',
+    'film-strip',
+    'bento-notion',
+    'magazine-cover',
+    'split-duo',
+    'spotify-wrapped',
+    'apple-memory',
+    'vhs-camcorder',
+    'a24-cinema',
+    'scrapbook-tape',
+    'moment-memories',
+    'calendar-12',
+  ],
+  aspectRatio: '9:16',
+  secondsPerPhoto: 2.2,
+  showCaptions: true,
+  beatSyncEnabled: true,
+};
+
 export function App() {
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('studio');
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState({ done: 0, total: 0 });
 
-  const [config, setConfig] = useState<RecapConfig>({
-    year: new Date().getFullYear(),
-    title: 'My 2026 Recap',
-    subtitle: 'A Year to Remember',
-    enabledTemplates: [
-      'cinematic-recap',
-      'polaroid-grid',
-      'film-strip',
-      'bento-notion',
-      'magazine-cover',
-      'split-duo',
-      'spotify-wrapped',
-      'apple-memory',
-      'vhs-camcorder',
-      'a24-cinema',
-      'scrapbook-tape',
-      'moment-memories',
-      'calendar-12',
-    ],
-    aspectRatio: '9:16',
-    secondsPerPhoto: 2.2,
-    showCaptions: true,
-    beatSyncEnabled: true,
-  });
+  const [config, setConfig] = useState<RecapConfig>(DEFAULT_CONFIG);
 
   const [loadedFrames, setLoadedFrames] = useState<LoadedFrame[]>([]);
   const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysis | null>(null);
@@ -128,47 +136,81 @@ export function App() {
     [activeTemplateId]
   );
 
-  // Load saved project from IndexedDB on mount
+  // Load project list on mount
   useEffect(() => {
-    let cancelled = false;
-    async function restore() {
-      try {
-        const saved = await loadProjectFromDB();
-        if (cancelled) return;
-        if (saved) {
-          setConfig(saved.config);
-          setPhotos(saved.photos);
-          if (saved.musicFile) {
-            setMusicFile(saved.musicFile);
-            analyzeAudioTrack(saved.musicFile)
-              .then((analysis) => {
-                if (!cancelled) setAudioAnalysis(analysis);
-              })
-              .catch(() => {});
-          }
-          setSaveStatus('saved');
-        }
-      } finally {
-        hasLoadedProjectRef.current = true;
-      }
-    }
-    restore();
-    return () => {
-      cancelled = true;
-    };
+    listProjectsFromDB()
+      .then(setProjects)
+      .catch(() => {});
   }, []);
 
-  // Auto-save project to IndexedDB whenever config, photos, or musicFile changes
+  // Auto-save active project to IndexedDB whenever config, photos, or musicFile changes
   useEffect(() => {
-    if (!hasLoadedProjectRef.current) return;
+    if (!currentProjectId || !hasLoadedProjectRef.current) return;
     setSaveStatus('saving');
     const timer = setTimeout(() => {
-      saveProjectToDB(config, photos, musicFile)
-        .then(() => setSaveStatus('saved'))
+      saveProjectByIdToDB(currentProjectId, config, photos, musicFile)
+        .then(() => {
+          setSaveStatus('saved');
+          return listProjectsFromDB().then(setProjects);
+        })
         .catch(() => setSaveStatus('idle'));
     }, 600);
     return () => clearTimeout(timer);
-  }, [config, photos, musicFile]);
+  }, [currentProjectId, config, photos, musicFile]);
+
+  const handleCreateProject = async () => {
+    const id = crypto.randomUUID();
+    const freshConfig: RecapConfig = {
+      ...DEFAULT_CONFIG,
+      title: `My ${DEFAULT_CONFIG.year} Recap`,
+    };
+    hasLoadedProjectRef.current = false;
+    setIsPlaying(false);
+    setPhotos([]);
+    setAudioAnalysis(null);
+    setMusicFile(null);
+    setExportedVideoUrl(null);
+    setConfig(freshConfig);
+    setCurrentProjectId(id);
+    setActiveTab('studio');
+    await saveProjectByIdToDB(id, freshConfig, [], null).catch(() => {});
+    listProjectsFromDB().then(setProjects).catch(() => {});
+    hasLoadedProjectRef.current = true;
+    setSaveStatus('saved');
+  };
+
+  const handleOpenProject = async (id: string) => {
+    hasLoadedProjectRef.current = false;
+    setIsPlaying(false);
+    const loaded = await loadProjectByIdFromDB(id);
+    if (!loaded) return;
+    setConfig(loaded.config);
+    setPhotos(loaded.photos);
+    setMusicFile(loaded.musicFile ?? null);
+    setAudioAnalysis(null);
+    setExportedVideoUrl(null);
+    if (loaded.musicFile) {
+      analyzeAudioTrack(loaded.musicFile)
+        .then(setAudioAnalysis)
+        .catch(() => {});
+    }
+    setCurrentProjectId(id);
+    setActiveTab('studio');
+    hasLoadedProjectRef.current = true;
+    setSaveStatus('saved');
+  };
+
+  const handleDeleteProject = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    await deleteProjectFromDB(id).catch(() => {});
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    if (currentProjectId === id) {
+      setCurrentProjectId(null);
+      setPhotos([]);
+      setAudioAnalysis(null);
+      setMusicFile(null);
+    }
+  };
 
   // Preload HTMLImageElements for selected photos
   useEffect(() => {
@@ -291,18 +333,10 @@ export function App() {
     }));
   };
 
-  const handleResetProject = async () => {
+  const handleBackToProjects = () => {
     setIsPlaying(false);
-    await clearProjectFromDB().catch(() => {});
-    setPhotos([]);
-    setAudioAnalysis(null);
-    setMusicFile(null);
-    setConfig((c) => ({
-      ...c,
-      musicUrl: undefined,
-      musicName: undefined,
-    }));
-    setSaveStatus('idle');
+    setCurrentProjectId(null);
+    listProjectsFromDB().then(setProjects).catch(() => {});
   };
 
   const handleFilesSelected = async (fileList: FileList | null) => {
@@ -394,10 +428,219 @@ export function App() {
   const previewWidth = config.aspectRatio === '9:16' ? 540 : 960;
   const previewHeight = config.aspectRatio === '9:16' ? 960 : 540;
 
+  if (!currentProjectId) {
+    return (
+      <div className="app-shell">
+        <aside className="sidebar">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '4px 10px 8px',
+              fontWeight: 600,
+              fontSize: 14,
+              color: '#37352f',
+            }}
+          >
+            <span
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                background: '#37352f',
+                color: '#fff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 12,
+              }}
+            >
+              R
+            </span>
+            Recap Memories
+          </div>
+          <div style={{ padding: '8px 10px', fontSize: 12, color: '#787774' }}>
+            All Projects ({projects.length})
+          </div>
+        </aside>
+
+        <main className="main-content">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12,
+              marginBottom: 24,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 12, color: '#787774', marginBottom: 4 }}>
+                Workspace / Projects
+              </div>
+              <h1 style={{ fontSize: 30, fontWeight: 700, margin: 0, color: '#37352f' }}>
+                My Recap Projects
+              </h1>
+            </div>
+            <button
+              onClick={handleCreateProject}
+              style={{
+                padding: '10px 16px',
+                borderRadius: 8,
+                border: 'none',
+                background: '#2383e2',
+                color: '#ffffff',
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Plus size={16} />
+              New Project
+            </button>
+          </div>
+
+          {projects.length === 0 ? (
+            <div
+              style={{
+                padding: '56px 24px',
+                textAlign: 'center',
+                border: '1px dashed #d3d3d0',
+                borderRadius: 12,
+                background: '#f7f7f5',
+                color: '#787774',
+              }}
+            >
+              <div style={{ fontSize: 16, fontWeight: 600, color: '#37352f', marginBottom: 6 }}>
+                No recap projects yet
+              </div>
+              <div style={{ fontSize: 13, marginBottom: 18 }}>
+                Create a new project to import your photos, pick styles, and export your memory video.
+              </div>
+              <button
+                onClick={handleCreateProject}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: '#37352f',
+                  color: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Plus size={15} />
+                Create Your First Project
+              </button>
+            </div>
+          ) : (
+            <div className="templates-grid">
+              {projects.map((proj) => (
+                <div
+                  key={proj.id}
+                  onClick={() => handleOpenProject(proj.id)}
+                  style={{
+                    padding: 16,
+                    borderRadius: 10,
+                    border: '1px solid #e9e9e7',
+                    background: '#ffffff',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 16, color: '#37352f' }}>
+                        {proj.title}
+                      </div>
+                      {proj.subtitle && (
+                        <div style={{ fontSize: 12, color: '#787774', marginTop: 2 }}>
+                          {proj.subtitle}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      onClick={(e) => handleDeleteProject(proj.id, e)}
+                      title="Delete project"
+                      style={{
+                        padding: 6,
+                        borderRadius: 6,
+                        border: '1px solid #e9e9e7',
+                        background: '#fff',
+                        color: '#787774',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 12,
+                      color: '#787774',
+                      borderTop: '1px solid #f0f0ee',
+                      paddingTop: 8,
+                    }}
+                  >
+                    <span>
+                      {proj.year} · {proj.selectedCount}/{proj.photoCount} photos
+                    </span>
+                    <span>{new Date(proj.savedAt).toLocaleDateString()}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       {/* Notion-style Sidebar / Top Bar on Mobile */}
       <aside className="sidebar">
+        <button
+          onClick={handleBackToProjects}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 10px',
+            marginBottom: 4,
+            borderRadius: 6,
+            border: '1px solid #e9e9e7',
+            background: '#ffffff',
+            color: '#37352f',
+            fontSize: 12,
+            fontWeight: 500,
+            cursor: 'pointer',
+          }}
+        >
+          <ArrowLeft size={13} />
+          All Projects
+        </button>
         <div
           style={{
             display: 'flex',
@@ -509,22 +752,6 @@ export function App() {
                 ? '✓ Project Saved'
                 : 'Not saved yet'}
             </span>
-            {photos.length > 0 && (
-              <button
-                onClick={handleResetProject}
-                style={{
-                  fontSize: 11,
-                  padding: '2px 7px',
-                  borderRadius: 4,
-                  border: '1px solid #d3d3d0',
-                  background: '#fff',
-                  color: '#787774',
-                  cursor: 'pointer',
-                }}
-              >
-                New Project
-              </button>
-            )}
           </div>
         </div>
       </aside>
