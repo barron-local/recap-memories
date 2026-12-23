@@ -173,7 +173,10 @@ export function App() {
   const imgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const selectedPhotos = useMemo(
-    () => photos.filter((p) => p.selected),
+    () =>
+      photos
+        .filter((p) => p.selected)
+        .sort((a, b) => a.month - b.month || a.date.getTime() - b.date.getTime()),
     [photos]
   );
   const bankSlipCount = useMemo(
