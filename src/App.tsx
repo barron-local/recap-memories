@@ -214,14 +214,16 @@ export function App() {
     [activeTemplateId]
   );
 
-  // Load project list on mount (Turso Cloud first, IndexedDB fallback)
+  // Load project list on mount (Turso Cloud + IndexedDB fallback)
   useEffect(() => {
     const loadList = async () => {
       if (isTursoConfigured()) {
         try {
           const cloud = await listProjectsFromTurso();
-          setProjects(cloud);
-          return;
+          if (cloud.length > 0) {
+            setProjects(cloud);
+            return;
+          }
         } catch {
           // Fallback to local IndexedDB
         }
@@ -271,7 +273,21 @@ export function App() {
     setCurrentProjectId(id);
     setActiveTab('studio');
     await saveProjectByIdToDB(id, freshConfig, [], null).catch(() => {});
-    listProjectsFromDB().then(setProjects).catch(() => {});
+    if (isTursoConfigured()) {
+      await saveProjectToTurso(id, freshConfig, []).catch(() => {});
+    }
+    setProjects((prev) => [
+      {
+        id,
+        title: freshConfig.title,
+        subtitle: freshConfig.subtitle,
+        year: freshConfig.year,
+        photoCount: 0,
+        selectedCount: 0,
+        savedAt: Date.now(),
+      },
+      ...prev.filter((p) => p.id !== id),
+    ]);
     hasLoadedProjectRef.current = true;
     setSaveStatus('saved');
   };

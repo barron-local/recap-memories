@@ -63,7 +63,7 @@ async function compressPhotoToDataUrl(file: File): Promise<string> {
   try {
     if (typeof createImageBitmap === 'function') {
       const bmp = await createImageBitmap(file, {
-        resizeWidth: 1080,
+        resizeWidth: 720,
         resizeQuality: 'medium',
       });
       const c = document.createElement('canvas');
@@ -72,7 +72,7 @@ async function compressPhotoToDataUrl(file: File): Promise<string> {
       const ctx = c.getContext('2d');
       ctx?.drawImage(bmp, 0, 0);
       bmp.close();
-      return c.toDataURL('image/jpeg', 0.8);
+      return c.toDataURL('image/jpeg', 0.72);
     }
   } catch {
     // Fallback to FileReader
@@ -148,9 +148,9 @@ export async function saveProjectToTurso(
   const toInsert = photos.filter((p) => !existingIds.has(p.id));
   const toUpdate = photos.filter((p) => existingIds.has(p.id));
 
-  // Upload new photos in small batches of 10
-  for (let i = 0; i < toInsert.length; i += 10) {
-    const chunk = toInsert.slice(i, i + 10);
+  // Upload new photos in batches of 20
+  for (let i = 0; i < toInsert.length; i += 20) {
+    const chunk = toInsert.slice(i, i + 20);
     const dataUrls = await Promise.all(
       chunk.map((p) => compressPhotoToDataUrl(p.file))
     );
@@ -206,33 +206,44 @@ export async function loadProjectFromTurso(projectId: string): Promise<{
 
   const config = JSON.parse(String(projRes.rows[0].config_json)) as RecapConfig;
 
-  const photosRes = await db.execute({
-    sql: `SELECT * FROM recap_photos WHERE project_id = ? ORDER BY date_ms ASC`,
-    args: [projectId],
-  });
+  // Paginate photo loading (25 per batch) to avoid Turso HTTP payload size limits
+  const photos: PhotoItem[] = [];
+  const PAGE_SIZE = 25;
+  let offset = 0;
 
-  const photos: PhotoItem[] = await Promise.all(
-    photosRes.rows.map(async (r) => {
-      const dataUrl = String(r.data_url);
-      const blob = await fetch(dataUrl).then((res) => res.blob());
-      const file = new File([blob], String(r.name), { type: 'image/jpeg' });
-      return {
-        id: String(r.id),
-        file,
-        url: URL.createObjectURL(blob),
-        name: String(r.name),
-        date: new Date(Number(r.date_ms)),
-        month: Number(r.month),
-        year: Number(r.year),
-        width: Number(r.width),
-        height: Number(r.height),
-        score: Number(r.score),
-        selected: Number(r.selected) === 1,
-        camera: r.camera ? String(r.camera) : undefined,
-        isBankSlip: Number(r.is_bank_slip) === 1,
-      };
-    })
-  );
+  while (true) {
+    const photosRes = await db.execute({
+      sql: `SELECT * FROM recap_photos WHERE project_id = ? ORDER BY date_ms ASC LIMIT ? OFFSET ?`,
+      args: [projectId, PAGE_SIZE, offset],
+    });
+    if (photosRes.rows.length === 0) break;
+
+    const batch = await Promise.all(
+      photosRes.rows.map(async (r) => {
+        const dataUrl = String(r.data_url);
+        const blob = await fetch(dataUrl).then((res) => res.blob());
+        const file = new File([blob], String(r.name), { type: 'image/jpeg' });
+        return {
+          id: String(r.id),
+          file,
+          url: URL.createObjectURL(blob),
+          name: String(r.name),
+          date: new Date(Number(r.date_ms)),
+          month: Number(r.month),
+          year: Number(r.year),
+          width: Number(r.width),
+          height: Number(r.height),
+          score: Number(r.score),
+          selected: Number(r.selected) === 1,
+          camera: r.camera ? String(r.camera) : undefined,
+          isBankSlip: Number(r.is_bank_slip) === 1,
+        };
+      })
+    );
+    photos.push(...batch);
+    if (photosRes.rows.length < PAGE_SIZE) break;
+    offset += PAGE_SIZE;
+  }
 
   return { id: projectId, config, photos };
 }
